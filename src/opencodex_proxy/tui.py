@@ -211,11 +211,13 @@ def add_provider_to_codex() -> tuple[bool, str]:
     if not CODEX_CONFIG.exists():
         return False, "No config.toml found"
     content = CODEX_CONFIG.read_text(encoding="utf-8")
-    if is_integrated(content):
+    # Upgrade integrations created by older builds that used the native
+    # provider and therefore allowed Codex to select WebSockets.
+    if is_integrated(content) and "supports_websockets = false" in content:
         return True, "Already present"
     backup_codex_config()
     CODEX_CONFIG.write_text(inject_loopback(content), encoding="utf-8")
-    return True, "Provider added to config.toml"
+    return True, "Provider added/updated in config.toml"
 
 
 def remove_provider_from_codex() -> tuple[bool, str]:
