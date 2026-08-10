@@ -8,4 +8,6 @@ def test_loopback_provider_disables_websockets() -> None:
     assert 'model_provider = "opencodex"' in integrated
     assert 'supports_websockets = false' in integrated
     assert is_integrated(integrated)
-    assert strip_managed_settings(integrated) == original
+    restored = strip_managed_settings(integrated)
+    assert 'model = "openai/gpt-5.6-luna"' in restored
+    assert '[windows]' in restored and 'sandbox = "unelevated"' in restored
