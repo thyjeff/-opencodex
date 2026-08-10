@@ -34,6 +34,38 @@ from . import __version__
 
 Json = dict[str, Any]
 
+# Native Codex/OpenAI models are addressed with the explicit ``openai/``
+# namespace. They bypass the compatibility bridge and retain the official
+# Responses API/tool semantics; every other model remains provider-routed.
+OFFICIAL_MODELS = {
+    "gpt-5",
+    "gpt-5-mini",
+    "gpt-5-pro",
+    "gpt-5.5",
+    "gpt-5.5-pro",
+    "o3",
+    "o4-mini",
+}
+NATIVE_FORWARD_URL = "https://chatgpt.com/backend-api/codex/responses"
+FORWARD_HEADERS = {
+    "authorization",
+    "chatgpt-account-id",
+    "openai-beta",
+    "originator",
+    "session_id",
+    "session-id",
+    "thread-id",
+    "x-client-request-id",
+    "x-codex-beta-features",
+    "x-codex-installation-id",
+    "x-codex-parent-thread-id",
+    "x-codex-turn-metadata",
+    "x-codex-turn-state",
+    "x-codex-window-id",
+    "x-oai-attestation",
+    "x-openai-subagent",
+}
+
 
 def _resolve_api_key_value(raw: str | None) -> str | None:
     """Resolve a provider api_key that may reference an env var as ${NAME}."""
@@ -79,7 +111,12 @@ class ProxyConfig:
 
         Priority: provider:model colon > explicit mapping > owning provider > default.
         """
-        # 1. Colon format: provider:model — Codex displays models as "Provider:model".
+        # 1. Explicit provider/model and legacy provider:model formats.
+        if "/" in model:
+            pname, _, mname = model.partition("/")
+            prov = self.providers.get(pname)
+            if prov:
+                return pname, mname, prov["base_url"], prov["api_key"]
         if ":" in model:
             pname, _, mname = model.partition(":")
             prov = self.providers.get(pname)
@@ -177,7 +214,11 @@ class ResponsesProxyHandler(BaseHTTPRequestHandler):
             config = self.server.config  # type: ignore[attr-defined]
             # Only return mapped codex names (e.g., gpt-5.5), not raw provider slugs.
             # This hides unmapped models from Codex's model selector.
-            mapped = sorted(config.mappings.keys()) if config.mappings else sorted(getattr(config, "models", KNOWN_MODELS))
+            custom = set(config.mappings.keys())
+            for pname, provider in config.providers.items():
+                custom.update(f"{pname}/{slug}" for slug in config.routes if config.routes.get(slug) == pname)
+            native = {f"openai/{slug}" for slug in OFFICIAL_MODELS}
+            mapped = sorted(native | custom | set(getattr(config, "models", KNOWN_MODELS)))
             self._send_json({
                 "object": "list",
                 "data": [{"id": slug, "object": "model"} for slug in mapped],
@@ -196,6 +237,8 @@ class ResponsesProxyHandler(BaseHTTPRequestHandler):
             config: ProxyConfig = self.server.config  # type: ignore[attr-defined]
             payload = self._read_json(config)
             original_model = payload.get("model", DEFAULT_MODEL)
+            if isinstance(original_model, str) and original_model.startswith("openai/"):
+                return self._forward_native_response(payload, original_model.removeprefix("openai/"), request_id, config)
             # Resolve the requested model to its owning provider + upstream model,
             # then pre-set payload["model"] so downstream conversion sees the resolved id.
             _pname, upstream_model, base_url, api_key = config.resolve_route(original_model)
@@ -242,6 +285,49 @@ class ResponsesProxyHandler(BaseHTTPRequestHandler):
                 )
             except BrokenPipeError:
                 pass
+
+    def _forward_native_response(self, payload: Json, model: str, request_id: str, config: ProxyConfig) -> None:
+        """Forward an official model to ChatGPT's Responses endpoint unchanged."""
+        auth = self.headers.get("authorization")
+        if not auth:
+            raise ProxyError(HTTPStatus.UNAUTHORIZED, "official openai models require Codex authentication")
+        forwarded = dict(payload)
+        forwarded["model"] = model
+        raw = json.dumps(forwarded, separators=(",", ":")).encode("utf-8")
+        headers = {"content-type": "application/json", "accept": "text/event-stream" if payload.get("stream") else "application/json"}
+        for name, value in self.headers.items():
+            if name.lower() in FORWARD_HEADERS:
+                headers[name] = value
+        headers["authorization"] = auth
+        req = urllib.request.Request(NATIVE_FORWARD_URL, data=raw, headers=headers, method="POST")
+        trace("native.forward", request_id=request_id, model=model, stream=bool(payload.get("stream")))
+        try:
+            with urllib.request.urlopen(req, timeout=config.timeout_sec) as response:
+                if payload.get("stream"):
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("content-type", response.headers.get("content-type", "text/event-stream"))
+                    self.send_header("cache-control", "no-cache")
+                    self.end_headers()
+                    while True:
+                        chunk = response.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                else:
+                    body = response.read()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("content-type", response.headers.get("content-type", "application/json"))
+                    self.send_header("content-length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")[:2000]
+            trace("native.error", request_id=request_id, status=exc.code, body=body)
+            raise ProxyError(HTTPStatus(exc.code) if exc.code in HTTPStatus._value2member_map_ else HTTPStatus.BAD_GATEWAY, "official model request failed") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            trace("native.error", request_id=request_id, message=str(exc))
+            raise ProxyError(HTTPStatus.BAD_GATEWAY, "official model upstream unavailable") from exc
 
     def _read_json(self, config: ProxyConfig) -> Json:
         try:

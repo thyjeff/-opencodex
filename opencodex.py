@@ -362,6 +362,7 @@ def cmd_start(args: list[str]) -> None:
 
     if api_key:
         env["OPENCODE_GO_API_KEY"] = api_key
+    env["CODEX_MODEL_CATALOG"] = str(MODEL_CATALOG_FILE)
 
     # Make the opencodex_proxy package importable when launched as a module,
     # regardless of whether the project is pip/uv-installed. A frozen build

@@ -133,6 +133,7 @@ def start_proxy() -> tuple[bool, str]:
 
     env = os.environ.copy()
     env["OPENCODE_GO_API_KEY"] = api_key
+    env["CODEX_MODEL_CATALOG"] = str(MODEL_CATALOG_FILE)
 
     cmd = ([sys.executable, "--proxy-server"] if FROZEN else [
         sys.executable, "-m", "opencodex_proxy",
