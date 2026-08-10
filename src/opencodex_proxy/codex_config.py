@@ -10,7 +10,8 @@ CODEX_CONFIG = CODEX_HOME / "config.toml"
 MODEL_CATALOG_DIR = CODEX_HOME / "model-catalogs"
 MODEL_CATALOG_FILE = MODEL_CATALOG_DIR / "opencodex.json"
 PROXY_BASE_URL = "http://127.0.0.1:8787/v1"
-MANAGED_PROVIDER_NAME = "opencodex"
+MANAGED_PROVIDER_NAME = "openai"
+MANAGED_PROVIDER_MARKER = "# OpenCodeX managed HTTP-only provider"
 
 
 def _toml_path(path: Path) -> str:
@@ -33,9 +34,10 @@ def managed_provider_block() -> list[str]:
     disable that transport at the provider level.
     """
     return [
-        'model_provider = "opencodex"',
+        MANAGED_PROVIDER_MARKER,
+        'model_provider = "openai"',
         "",
-        "[model_providers.opencodex]",
+        "[model_providers.openai]",
         'name = "OpenCodeX"',
         f'base_url = "{PROXY_BASE_URL}"',
         'wire_api = "responses"',
@@ -49,8 +51,28 @@ def strip_managed_settings(content: str) -> str:
     managed = {catalog_json_line(), openai_base_url_line(), 'model_provider = "opencodex"'}
     output: list[str] = []
     skip_legacy_provider = False
+    skip_managed_openai = False
+    managed_openai_started = False
     for line in content.splitlines():
         stripped = line.strip()
+        if stripped == MANAGED_PROVIDER_MARKER:
+            skip_managed_openai = True
+            continue
+        if skip_managed_openai:
+            if stripped == "[model_providers.openai]":
+                managed_openai_started = True
+                continue
+            if managed_openai_started:
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    skip_managed_openai = False
+                    managed_openai_started = False
+                else:
+                    continue
+            else:
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    skip_managed_openai = False
+                else:
+                    continue
         if stripped == "[model_providers.opencodex]":
             skip_legacy_provider = True
             continue
@@ -79,5 +101,6 @@ def is_integrated(content: str) -> bool:
         and (
             openai_base_url_line() in content
             or '[model_providers.opencodex]' in content
+            or MANAGED_PROVIDER_MARKER in content
         )
     )

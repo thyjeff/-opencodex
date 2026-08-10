@@ -170,7 +170,7 @@ def add_provider_to_config() -> bool:
     if not CODEX_CONFIG.exists():
         return False
     content = CODEX_CONFIG.read_text(encoding="utf-8")
-    if is_integrated(content) and "supports_websockets = false" in content:
+    if is_integrated(content) and "# OpenCodeX managed HTTP-only provider" in content:
         return True
 
     backup_codex_config()

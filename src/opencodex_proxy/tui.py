@@ -213,7 +213,7 @@ def add_provider_to_codex() -> tuple[bool, str]:
     content = CODEX_CONFIG.read_text(encoding="utf-8")
     # Upgrade integrations created by older builds that used the native
     # provider and therefore allowed Codex to select WebSockets.
-    if is_integrated(content) and "supports_websockets = false" in content:
+    if is_integrated(content) and "# OpenCodeX managed HTTP-only provider" in content:
         return True, "Already present"
     backup_codex_config()
     CODEX_CONFIG.write_text(inject_loopback(content), encoding="utf-8")
