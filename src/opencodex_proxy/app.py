@@ -140,6 +140,17 @@ class ProxyConfig:
         return "default", upstream, self.chat_base_url, None
 
 
+def advertised_model_ids(config: ProxyConfig) -> list[str]:
+    """Return only model IDs with a deterministic native or custom route."""
+    # These two are the proxy's explicit default routes; all other custom
+    # entries must carry their provider namespace.
+    custom = {DEFAULT_MODEL, IMAGE_MODEL_DEFAULT} | set(config.mappings.keys())
+    for pname in config.providers:
+        custom.update(f"{pname}/{slug}" for slug in config.routes if config.routes.get(slug) == pname)
+    native = {f"openai/{slug}" for slug in OFFICIAL_MODELS}
+    return sorted(native | custom)
+
+
 def trace(event: str, **fields: Any) -> None:
     record = {"ts": time.time(), "event": event, **fields}
     print(json.dumps(record, sort_keys=True), file=sys.stderr, flush=True)
@@ -214,11 +225,10 @@ class ResponsesProxyHandler(BaseHTTPRequestHandler):
             config = self.server.config  # type: ignore[attr-defined]
             # Only return mapped codex names (e.g., gpt-5.5), not raw provider slugs.
             # This hides unmapped models from Codex's model selector.
-            custom = set(config.mappings.keys())
-            for pname, provider in config.providers.items():
-                custom.update(f"{pname}/{slug}" for slug in config.routes if config.routes.get(slug) == pname)
-            native = {f"openai/{slug}" for slug in OFFICIAL_MODELS}
-            mapped = sorted(native | custom | set(getattr(config, "models", KNOWN_MODELS)))
+            # Do not expose raw catalog/template slugs: they have no explicit
+            # route and cause Codex to select a model that falls into the old
+            # default adapter, which appears to the app as "reconnecting".
+            mapped = advertised_model_ids(config)
             self._send_json({
                 "object": "list",
                 "data": [{"id": slug, "object": "model"} for slug in mapped],
@@ -237,8 +247,18 @@ class ResponsesProxyHandler(BaseHTTPRequestHandler):
             config: ProxyConfig = self.server.config  # type: ignore[attr-defined]
             payload = self._read_json(config)
             original_model = payload.get("model", DEFAULT_MODEL)
-            if isinstance(original_model, str) and original_model.startswith("openai/"):
-                return self._forward_native_response(payload, original_model.removeprefix("openai/"), request_id, config)
+            if isinstance(original_model, str):
+                if original_model.startswith("openai/"):
+                    return self._forward_native_response(payload, original_model.removeprefix("openai/"), request_id, config)
+                # Older catalogs may contain a bare native model. Keep those
+                # sessions working, but never treat a configured custom mapping
+                # as native just because its display name resembles GPT.
+                if (
+                    original_model in OFFICIAL_MODELS
+                    and original_model not in config.mappings
+                    and self.headers.get("authorization")
+                ):
+                    return self._forward_native_response(payload, original_model, request_id, config)
             # Resolve the requested model to its owning provider + upstream model,
             # then pre-set payload["model"] so downstream conversion sees the resolved id.
             _pname, upstream_model, base_url, api_key = config.resolve_route(original_model)

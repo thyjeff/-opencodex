@@ -1,4 +1,4 @@
-from opencodex_proxy.app import OFFICIAL_MODELS, ProxyConfig
+from opencodex_proxy.app import OFFICIAL_MODELS, ProxyConfig, advertised_model_ids
 
 
 def _config() -> ProxyConfig:
@@ -29,3 +29,10 @@ def test_explicit_provider_slash_routes_to_custom_provider() -> None:
 def test_official_models_are_explicitly_namespaced() -> None:
     assert "gpt-5-pro" in OFFICIAL_MODELS
     assert all(isinstance(model, str) and model for model in OFFICIAL_MODELS)
+
+
+def test_advertised_models_exclude_unroutable_raw_slugs() -> None:
+    ids = advertised_model_ids(_config())
+    assert "openai/gpt-5-pro" in ids
+    assert "Ollama/llama3" in ids
+    assert "llama3" not in ids
