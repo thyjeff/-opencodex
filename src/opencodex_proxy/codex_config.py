@@ -10,6 +10,7 @@ CODEX_CONFIG = CODEX_HOME / "config.toml"
 MODEL_CATALOG_DIR = CODEX_HOME / "model-catalogs"
 MODEL_CATALOG_FILE = MODEL_CATALOG_DIR / "opencodex.json"
 PROXY_BASE_URL = "http://127.0.0.1:8787/v1"
+MANAGED_PROVIDER_NAME = "opencodex"
 
 
 def _toml_path(path: Path) -> str:
@@ -22,6 +23,25 @@ def catalog_json_line() -> str:
 
 def openai_base_url_line() -> str:
     return f'openai_base_url = "{PROXY_BASE_URL}"'
+
+
+def managed_provider_block() -> list[str]:
+    """Define an HTTP-only Responses provider for current Codex clients.
+
+    New Codex builds may choose WebSocket transport when the selected
+    provider advertises it.  Our local bridge speaks HTTP/SSE, so explicitly
+    disable that transport at the provider level.
+    """
+    return [
+        'model_provider = "opencodex"',
+        "",
+        "[model_providers.opencodex]",
+        'name = "OpenCodeX"',
+        f'base_url = "{PROXY_BASE_URL}"',
+        'wire_api = "responses"',
+        "requires_openai_auth = true",
+        "supports_websockets = false",
+    ]
 
 
 def strip_managed_settings(content: str) -> str:
@@ -46,12 +66,18 @@ def strip_managed_settings(content: str) -> str:
 
 
 def inject_loopback(content: str) -> str:
-    """Keep Codex's native provider and override only its loopback endpoint."""
+    """Configure the loopback Responses provider with WebSockets disabled."""
     lines = strip_managed_settings(content).splitlines()
     insert_at = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
-    lines[insert_at:insert_at] = [catalog_json_line(), openai_base_url_line()]
+    lines[insert_at:insert_at] = [catalog_json_line(), *managed_provider_block()]
     return "\n".join(lines).rstrip() + "\n"
 
 
 def is_integrated(content: str) -> bool:
-    return catalog_json_line() in content and openai_base_url_line() in content
+    return (
+        catalog_json_line() in content
+        and (
+            openai_base_url_line() in content
+            or '[model_providers.opencodex]' in content
+        )
+    )
