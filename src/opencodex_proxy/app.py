@@ -38,13 +38,14 @@ Json = dict[str, Any]
 # namespace. They bypass the compatibility bridge and retain the official
 # Responses API/tool semantics; every other model remains provider-routed.
 OFFICIAL_MODELS = {
-    "gpt-5",
-    "gpt-5-mini",
-    "gpt-5-pro",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
     "gpt-5.5",
-    "gpt-5.5-pro",
-    "o3",
-    "o4-mini",
+    "gpt-5.4",
+    "gpt-5.4-mini",
+    "gpt-5.2",
+    "codex-auto-review",
 }
 NATIVE_FORWARD_URL = "https://chatgpt.com/backend-api/codex/responses"
 FORWARD_HEADERS = {
@@ -111,30 +112,55 @@ class ProxyConfig:
 
         Priority: provider:model colon > explicit mapping > owning provider > default.
         """
+        def provider_lookup(name: str) -> tuple[str, dict] | None:
+            if name in self.providers:
+                return name, self.providers[name]
+            folded = name.casefold()
+            for configured_name, provider in self.providers.items():
+                if configured_name.casefold() == folded:
+                    return configured_name, provider
+            return None
+
+        def canonical_model(provider_name: str, name: str) -> str:
+            folded = name.casefold()
+            for known, owner in self.routes.items():
+                if owner == provider_name and known.casefold() == folded:
+                    return known
+            provider = self.providers.get(provider_name, {})
+            for item in provider.get("models", []) or []:
+                known = model_id_of(item)
+                if known and known.casefold() == folded:
+                    return known
+            return name
+
         # 1. Explicit provider/model and legacy provider:model formats.
         if "/" in model:
             pname, _, mname = model.partition("/")
-            prov = self.providers.get(pname)
-            if prov:
-                return pname, mname, prov["base_url"], prov["api_key"]
+            found = provider_lookup(pname)
+            if found:
+                canonical_name, prov = found
+                return canonical_name, canonical_model(canonical_name, mname), prov["base_url"], prov["api_key"]
         if ":" in model:
             pname, _, mname = model.partition(":")
-            prov = self.providers.get(pname)
-            if prov:
-                return pname, mname, prov["base_url"], prov["api_key"]
+            found = provider_lookup(pname)
+            if found:
+                canonical_name, prov = found
+                return canonical_name, canonical_model(canonical_name, mname), prov["base_url"], prov["api_key"]
         # 2. Explicit mapping: Codex name -> provider:model.
         if model in self.mappings:
             target = self.mappings[model]
             pname, _, mname = target.partition(":")
-            prov = self.providers.get(pname)
-            if prov:
-                return pname, (mname or model), prov["base_url"], prov["api_key"]
+            found = provider_lookup(pname)
+            if found:
+                canonical_name, prov = found
+                return canonical_name, canonical_model(canonical_name, mname or model), prov["base_url"], prov["api_key"]
         # 3. Model belongs to a configured provider (via routes dict).
         pname = self.routes.get(model)
         if pname:
-            prov = self.providers.get(pname)
-            if prov:
-                return pname, model, prov["base_url"], prov["api_key"]
+            found = provider_lookup(pname)
+            if found:
+                canonical_name, prov = found
+                return canonical_name, canonical_model(canonical_name, model), prov["base_url"], prov["api_key"]
         # 4. Default: alias (if any) routed to the OpenCode Go upstream.
         upstream = MODEL_ALIASES.get(model, DEFAULT_MODEL)
         return "default", upstream, self.chat_base_url, None

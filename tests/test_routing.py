@@ -27,12 +27,21 @@ def test_explicit_provider_slash_routes_to_custom_provider() -> None:
 
 
 def test_official_models_are_explicitly_namespaced() -> None:
-    assert "gpt-5-pro" in OFFICIAL_MODELS
+    assert "gpt-5.6-sol" in OFFICIAL_MODELS
     assert all(isinstance(model, str) and model for model in OFFICIAL_MODELS)
 
 
 def test_advertised_models_exclude_unroutable_raw_slugs() -> None:
     ids = advertised_model_ids(_config())
-    assert "openai/gpt-5-pro" in ids
+    assert "openai/gpt-5.6-sol" in ids
     assert "Ollama/llama3" in ids
     assert "llama3" not in ids
+
+
+def test_custom_route_canonicalizes_codex_case_changes() -> None:
+    config = _config()
+    config.providers["Ollama"]["models"] = [{"id": "gemma4:31b"}]
+    config.routes["gemma4:31b"] = "Ollama"
+    provider, model, _, _ = config.resolve_route("ollama/Gemma4:31B")
+    assert provider == "Ollama"
+    assert model == "gemma4:31b"
