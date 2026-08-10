@@ -34,9 +34,17 @@ BUNDLED_DIR = Path(getattr(sys, "_MEIPASS", PROXY_DIR))
 SRC_DIR = PROXY_DIR / "src"
 if SRC_DIR.exists() and str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
+from opencodex_proxy.codex_config import (
+    CODEX_CONFIG,
+    MODEL_CATALOG_DIR,
+    MODEL_CATALOG_FILE,
+    catalog_json_line,
+    inject_loopback,
+    is_integrated,
+    strip_managed_settings,
+)
 PID_FILE = PROXY_DIR / "proxy.pid"
 LOG_FILE = PROXY_DIR / "proxy.log"
-CODEX_CONFIG = Path.home() / ".codex" / "config.toml"
 CODEX_BACKUP = PROXY_DIR / "backup" / "config.original.toml"
 CONFIG_FILE = Path.home() / ".config" / "opencodex-proxy" / "config.json"
 
@@ -48,22 +56,11 @@ ANSI_YELLOW = "\033[33m"
 ANSI_CYAN = "\033[36m"
 ANSI_DIM = "\033[2m"
 
-CODEX_PROXY_PROVIDER = """
-[model_providers.opencodex]
-name = "OpenCodeX"
-base_url = "http://127.0.0.1:8787/v1"
-experimental_bearer_token = "any-string-here"
-wire_api = "responses"
-"""
+CODEX_PROXY_PROVIDER = ""  # compatibility for callers importing this constant
 
 # Top-level setting that tells Codex to load our full-format model catalog.
 # Without this, Codex never reads the catalog and only shows built-in models.
-MODEL_CATALOG_JSON_LINE = (
-    'model_catalog_json = "~/.codex/model-catalogs/opencodex.json"'
-)
-
-MODEL_CATALOG_DIR = Path.home() / ".codex" / "model-catalogs"
-MODEL_CATALOG_FILE = MODEL_CATALOG_DIR / "opencodex.json"
+MODEL_CATALOG_JSON_LINE = catalog_json_line()
 
 
 def trace(msg: str) -> None:
@@ -173,32 +170,11 @@ def add_provider_to_config() -> bool:
     if not CODEX_CONFIG.exists():
         return False
     content = CODEX_CONFIG.read_text(encoding="utf-8")
-    already_there = (
-        "[model_providers.opencodex]" in content
-        and MODEL_CATALOG_JSON_LINE in content
-    )
-    if already_there:
+    if is_integrated(content):
         return True
 
     backup_codex_config()
-    lines = content.split("\n")
-    insert_idx = 0
-    for i, line in enumerate(lines):
-        if line.startswith("[marketplaces."):
-            insert_idx = i
-            break
-
-    # Inject the catalog reference as a top-level key (must precede any
-    # [section] so it is not swallowed into the provider table).
-    if MODEL_CATALOG_JSON_LINE not in content:
-        lines.insert(insert_idx, MODEL_CATALOG_JSON_LINE)
-        insert_idx += 1
-
-    if "[model_providers.opencodex]" not in content:
-        for line in CODEX_PROXY_PROVIDER.strip().split("\n"):
-            lines.insert(insert_idx, line)
-            insert_idx += 1
-    CODEX_CONFIG.write_text("\n".join(lines), encoding="utf-8")
+    CODEX_CONFIG.write_text(inject_loopback(content), encoding="utf-8")
     return True
 
 
@@ -206,23 +182,9 @@ def remove_provider_from_config() -> None:
     if not CODEX_CONFIG.exists():
         return
     content = CODEX_CONFIG.read_text(encoding="utf-8")
-    if "[model_providers.opencodex]" not in content and MODEL_CATALOG_JSON_LINE not in content:
+    if not (is_integrated(content) or "[model_providers.opencodex]" in content or MODEL_CATALOG_JSON_LINE in content):
         return
-    lines = content.split("\n")
-    new_lines = []
-    skip = False
-    for line in lines:
-        if line.strip() == "[model_providers.opencodex]":
-            skip = True
-            continue
-        if skip and (line.startswith("[") or line.strip() == ""):
-            skip = False
-        if skip:
-            continue
-        if line.strip() == MODEL_CATALOG_JSON_LINE:
-            continue
-        new_lines.append(line)
-    CODEX_CONFIG.write_text("\n".join(new_lines), encoding="utf-8")
+    CODEX_CONFIG.write_text(strip_managed_settings(content), encoding="utf-8")
 
 
 def restart_codex() -> None:
@@ -471,8 +433,8 @@ def cmd_status(args: list[str]) -> None:
     print(f"\n{ANSI_BOLD}Codex Config:{ANSI_RESET}")
     if CODEX_CONFIG.exists():
         content = CODEX_CONFIG.read_text(encoding="utf-8")
-        has_provider = "[model_providers.opencodex]" in content
-        print(f"  Provider: {ANSI_GREEN if has_provider else ANSI_YELLOW}{'Added' if has_provider else 'Not added'}{ANSI_RESET}")
+        integrated = is_integrated(content)
+        print(f"  Loopback integration: {ANSI_GREEN if integrated else ANSI_YELLOW}{'Added' if integrated else 'Not added'}{ANSI_RESET}")
     else:
         print(f"  {ANSI_RED}Config not found{ANSI_RESET}")
 

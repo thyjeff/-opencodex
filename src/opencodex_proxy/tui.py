@@ -42,19 +42,25 @@ from textual.widgets import (
     Select,
     Static,
 )
+from .codex_config import (
+    CODEX_CONFIG,
+    MODEL_CATALOG_DIR,
+    MODEL_CATALOG_FILE,
+    catalog_json_line,
+    inject_loopback,
+    is_integrated,
+    strip_managed_settings,
+)
 
 CONFIG_DIR = Path.home() / ".config" / "opencodex-proxy"
 CONFIG_FILE = CONFIG_DIR / "config.json"
-CODEX_CONFIG = Path.home() / ".codex" / "config.toml"
-CODEX_BACKUP_DIR = Path.home() / ".codex" / "backups"
+CODEX_BACKUP_DIR = CODEX_CONFIG.parent / "backups"
 FROZEN = bool(getattr(sys, "frozen", False))
 PROXY_DIR = Path(sys.executable).parent if FROZEN else Path(__file__).parent.parent.parent
 BUNDLED_DIR = Path(getattr(sys, "_MEIPASS", PROXY_DIR))
 PID_FILE = PROXY_DIR / "proxy.pid"
 LOG_FILE = PROXY_DIR / "proxy.log"
-MODEL_CATALOG_DIR = Path.home() / ".codex" / "model-catalogs"
-MODEL_CATALOG_FILE = MODEL_CATALOG_DIR / "opencodex.json"
-MODEL_CATALOG_JSON_LINE = 'model_catalog_json = "~/.codex/model-catalogs/opencodex.json"'
+MODEL_CATALOG_JSON_LINE = catalog_json_line()
 PROXY_URL = "http://127.0.0.1:8787"
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -204,30 +210,10 @@ def add_provider_to_codex() -> tuple[bool, str]:
     if not CODEX_CONFIG.exists():
         return False, "No config.toml found"
     content = CODEX_CONFIG.read_text(encoding="utf-8")
-    if "[model_providers.opencodex]" in content and MODEL_CATALOG_JSON_LINE in content:
+    if is_integrated(content):
         return True, "Already present"
     backup_codex_config()
-    provider_block = (
-        '[model_providers.opencodex]\n'
-        'name = "OpenCodeX"\n'
-        'base_url = "http://127.0.0.1:8787/v1"\n'
-        'experimental_bearer_token = "any-string-here"\n'
-        'wire_api = "responses"\n'
-    )
-    lines = content.split("\n")
-    insert_idx = 0
-    for i, line in enumerate(lines):
-        if line.startswith("[marketplaces."):
-            insert_idx = i
-            break
-    if MODEL_CATALOG_JSON_LINE not in content:
-        lines.insert(insert_idx, MODEL_CATALOG_JSON_LINE)
-        insert_idx += 1
-    if "[model_providers.opencodex]" not in content:
-        for pline in provider_block.strip().split("\n"):
-            lines.insert(insert_idx, pline)
-            insert_idx += 1
-    CODEX_CONFIG.write_text("\n".join(lines), encoding="utf-8")
+    CODEX_CONFIG.write_text(inject_loopback(content), encoding="utf-8")
     return True, "Provider added to config.toml"
 
 
@@ -235,20 +221,9 @@ def remove_provider_from_codex() -> tuple[bool, str]:
     if not CODEX_CONFIG.exists():
         return False, "No config.toml found"
     content = CODEX_CONFIG.read_text(encoding="utf-8")
-    if "[model_providers.opencodex]" not in content:
+    if not (is_integrated(content) or "[model_providers.opencodex]" in content or MODEL_CATALOG_JSON_LINE in content):
         return True, "Not present"
-    lines = content.split("\n")
-    new_lines = []
-    skip = False
-    for line in lines:
-        if line.strip() == "[model_providers.opencodex]":
-            skip = True
-            continue
-        if skip and (line.startswith("[") and line.strip() != ""):
-            skip = False
-        if not skip:
-            new_lines.append(line)
-    CODEX_CONFIG.write_text("\n".join(new_lines), encoding="utf-8")
+    CODEX_CONFIG.write_text(strip_managed_settings(content), encoding="utf-8")
     return True, "Provider removed from config.toml"
 
 
