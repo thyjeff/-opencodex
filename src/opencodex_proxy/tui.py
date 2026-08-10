@@ -960,6 +960,18 @@ class CodexProxyTUI(App):
     def action_stop_proxy(self) -> None:
         self.notify("Stopping proxy...", severity="info")
         ok, msg = stop_proxy()
+        if ok:
+            # Keep Ctrl+E equivalent to `opencodex stop`: remove the
+            # loopback integration and restart Codex so it cannot keep a
+            # stale proxy connection alive.
+            remove_ok, remove_msg = remove_provider_from_codex()
+            restart_ok, restart_msg = restart_codex()
+            if remove_ok and restart_ok:
+                msg = f"{msg}; {remove_msg}; {restart_msg}"
+            elif not remove_ok:
+                msg = f"{msg}; {remove_msg}"
+            else:
+                msg = f"{msg}; {restart_msg}"
         self.notify(msg, severity="success" if ok else "error")
         self._update_status_bar()
         self._show_view(self.current_view)

@@ -243,6 +243,11 @@ def model_id_of(m: Any) -> str:
 
 
 class ResponsesProxyHandler(BaseHTTPRequestHandler):
+    # Codex's current streaming client requires HTTP/1.1 responses.  The
+    # stdlib handler defaults to HTTP/1.0, which causes the stream to be
+    # dropped with "HTTP version must be 1.1 or higher".
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self) -> None:
         if self.path in {"/health", "/v1/health"}:
             self._send_json({"status": "ok"})
@@ -303,6 +308,8 @@ class ResponsesProxyHandler(BaseHTTPRequestHandler):
                 self.send_response(HTTPStatus.OK)
                 self.send_header("content-type", "text/event-stream")
                 self.send_header("cache-control", "no-cache")
+                self.send_header("connection", "close")
+                self.close_connection = True
                 self.end_headers()
                 try:
                     handle_streaming_request(payload, config, request_id, self.wfile, upstream, original_model)
@@ -353,6 +360,8 @@ class ResponsesProxyHandler(BaseHTTPRequestHandler):
                     self.send_response(HTTPStatus.OK)
                     self.send_header("content-type", response.headers.get("content-type", "text/event-stream"))
                     self.send_header("cache-control", "no-cache")
+                    self.send_header("connection", "close")
+                    self.close_connection = True
                     self.end_headers()
                     while True:
                         chunk = response.read(65536)

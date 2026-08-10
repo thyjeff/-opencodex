@@ -1,4 +1,9 @@
-from opencodex_proxy.app import OFFICIAL_MODELS, ProxyConfig, advertised_model_ids
+from opencodex_proxy.app import (
+    OFFICIAL_MODELS,
+    ProxyConfig,
+    ResponsesProxyHandler,
+    advertised_model_ids,
+)
 
 
 def _config() -> ProxyConfig:
@@ -29,6 +34,10 @@ def test_explicit_provider_slash_routes_to_custom_provider() -> None:
 def test_official_models_are_explicitly_namespaced() -> None:
     assert "gpt-5.6-sol" in OFFICIAL_MODELS
     assert all(isinstance(model, str) and model for model in OFFICIAL_MODELS)
+
+
+def test_stream_handler_uses_http11() -> None:
+    assert ResponsesProxyHandler.protocol_version == "HTTP/1.1"
 
 
 def test_advertised_models_exclude_unroutable_raw_slugs() -> None:
