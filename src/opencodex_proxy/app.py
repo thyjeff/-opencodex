@@ -30,6 +30,7 @@ from .protocol import (
 )
 from . import protocol
 from . import __version__
+from .routing import ModelRouter, model_id_of
 
 
 Json = dict[str, Any]
@@ -112,58 +113,13 @@ class ProxyConfig:
 
         Priority: provider:model colon > explicit mapping > owning provider > default.
         """
-        def provider_lookup(name: str) -> tuple[str, dict] | None:
-            if name in self.providers:
-                return name, self.providers[name]
-            folded = name.casefold()
-            for configured_name, provider in self.providers.items():
-                if configured_name.casefold() == folded:
-                    return configured_name, provider
-            return None
-
-        def canonical_model(provider_name: str, name: str) -> str:
-            folded = name.casefold()
-            for known, owner in self.routes.items():
-                if owner == provider_name and known.casefold() == folded:
-                    return known
-            provider = self.providers.get(provider_name, {})
-            for item in provider.get("models", []) or []:
-                known = model_id_of(item)
-                if known and known.casefold() == folded:
-                    return known
-            return name
-
-        # 1. Explicit provider/model and legacy provider:model formats.
-        if "/" in model:
-            pname, _, mname = model.partition("/")
-            found = provider_lookup(pname)
-            if found:
-                canonical_name, prov = found
-                return canonical_name, canonical_model(canonical_name, mname), prov["base_url"], prov["api_key"]
-        if ":" in model:
-            pname, _, mname = model.partition(":")
-            found = provider_lookup(pname)
-            if found:
-                canonical_name, prov = found
-                return canonical_name, canonical_model(canonical_name, mname), prov["base_url"], prov["api_key"]
-        # 2. Explicit mapping: Codex name -> provider:model.
-        if model in self.mappings:
-            target = self.mappings[model]
-            pname, _, mname = target.partition(":")
-            found = provider_lookup(pname)
-            if found:
-                canonical_name, prov = found
-                return canonical_name, canonical_model(canonical_name, mname or model), prov["base_url"], prov["api_key"]
-        # 3. Model belongs to a configured provider (via routes dict).
-        pname = self.routes.get(model)
-        if pname:
-            found = provider_lookup(pname)
-            if found:
-                canonical_name, prov = found
-                return canonical_name, canonical_model(canonical_name, model), prov["base_url"], prov["api_key"]
-        # 4. Default: alias (if any) routed to the OpenCode Go upstream.
-        upstream = MODEL_ALIASES.get(model, DEFAULT_MODEL)
-        return "default", upstream, self.chat_base_url, None
+        target = ModelRouter(
+            self.providers, self.mappings, self.routes,
+            default_base_url=self.chat_base_url,
+            default_model=DEFAULT_MODEL,
+            aliases=MODEL_ALIASES,
+        ).resolve(model)
+        return target.provider, target.model, target.base_url, target.api_key
 
 
 def advertised_model_ids(config: ProxyConfig) -> list[str]:
